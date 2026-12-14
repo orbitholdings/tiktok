@@ -1,10 +1,9 @@
 {
   "accounts": [
-    { "label": "acc1", "key_env": "BUFFER_KEY_1", "channel_id": "PASTE_CHANNEL_ID" },
-    { "label": "acc2", "key_env": "BUFFER_KEY_1", "channel_id": "PASTE_CHANNEL_ID" },
-    { "label": "acc3", "key_env": "BUFFER_KEY_1", "channel_id": "PASTE_CHANNEL_ID" },
-    { "label": "acc4", "key_env": "BUFFER_KEY_2", "channel_id": "PASTE_CHANNEL_ID" },
-    { "label": "acc5", "key_env": "BUFFER_KEY_2", "channel_id": "PASTE_CHANNEL_ID" },
-    { "label": "acc6", "key_env": "BUFFER_KEY_2", "channel_id": "PASTE_CHANNEL_ID" }
+    { "label": "n_cnii", "key_env": "BUFFER_KEY_1", "channel_id": "6b1fb275ce80d47a49ace3f4" },
+    { "label": "1kyrz", "key_env": "BUFFER_KEY_1", "channel_id": "6b1fb1f3ce80d47a49acdcf4" },
+    { "label": "aqua.para", "key_env": "BUFFER_KEY_1", "channel_id": "6b1fb078ce80d47a49acc1d1" },
+    { "label": "pinkyfanzy", "key_env": "BUFFER_KEY_2", "channel_id": "6b1fb751ce80d47a49ad171a" },
+    { "label": "user554113481", "key_env": "BUFFER_KEY_2", "channel_id": "6b1fb6a9ce80d47a49ad1145" }
   ]
 }
