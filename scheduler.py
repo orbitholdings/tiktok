@@ -139,9 +139,12 @@ def load_rows(url):
         if due is None:
             log(f"row {n}: skipped, cannot read time '{get('time')}' (use 2026-12-15 18:30)")
             continue
-        acc, vid = get("account"), direct_video_url(get("video"))
+        acc = get("account")
+        media = [direct_video_url(x) for x in re.split(r"[\s|]+", get("video")) if x]
+        vid = " ".join(media)
         key = hashlib.sha1(f"{acc.lower()}|{due.isoformat()}|{vid}".encode()).hexdigest()[:16]
-        rows.append({"key": key, "account": acc, "due": due, "video": vid, "text": get("description"), "row": n})
+        rows.append({"key": key, "account": acc, "due": due, "media": media, "video": vid,
+                     "text": get("description"), "row": n})
     return rows
 
 
@@ -199,10 +202,37 @@ def upload_file_fallback(key, org, url, name):
         os.unlink(tmp.name)
 
 
-def upload_asset(acc, key, video_url, name_key):
+def sniff_kind(url):
+    """Look at the first bytes of the file to know if it is an image or a video."""
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            head = r.read(4096)
+            ctype = r.headers.get("Content-Type", "")
+    except urllib.error.HTTPError as e:
+        raise ApiError(f"cannot open the link (HTTP {e.code}), check sharing = Anyone with the link")
+    if head[:4] == b"\x89PNG":
+        return "image", "png"
+    if head[:3] == b"\xff\xd8\xff":
+        return "image", "jpg"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image", "webp"
+    if head[:3] == b"GIF":
+        return "image", "gif"
+    if head[4:8] == b"ftyp":
+        return "video", ("mov" if head[8:12] == b"qt  " else "mp4")
+    if head[:4] == b"\x1aE\xdf\xa3":
+        return "video", "webm"
+    if head[:4] == b"RIFF" and head[8:12] == b"AVI ":
+        return "video", "avi"
+    if b"<html" in head.lower() or b"<!doctype" in head.lower() or "text/html" in ctype:
+        raise ApiError("link opens a web page, not a file (sharing must be Anyone with the link)")
+    raise ApiError("unknown file type (use mp4, mov, png, jpg or webp)")
+
+
+def upload_asset(acc, key, video_url, name_key, ext):
     org = org_id(acc, key)
-    ext = video_url.split("?")[0].rsplit(".", 1)[-1].lower()
-    name = f"{name_key}.{ext if ext in VIDEO_EXT else 'mp4'}"
+    name = f"{name_key}.{ext}"
     st, _, body = http("POST", f"{UPLOAD_URL}/uploads/url", {
         "Authorization": f"Bearer {key}", "Content-Type": "application/json", "Prefer": "wait=60"},
         json.dumps({"url": video_url, "metadata": {"name": name, "organizationId": org}}).encode(), timeout=150)
@@ -218,12 +248,13 @@ def upload_asset(acc, key, video_url, name_key):
     return org, asset
 
 
-def create_post(key, channel_id, text, asset_id, due, sched):
+def create_post(key, channel_id, text, assets, due, sched):
+    items = ", ".join("{ %s: { id: %s } }" % (a["kind"], json.dumps(a["id"])) for a in assets)
     q = ("mutation { createPost(input: { text: %s, channelId: %s, schedulingType: %s, mode: customScheduled, "
-         "dueAt: %s, assets: [{ video: { id: %s } }] }) { __typename ... on PostActionSuccess { post { id dueAt } } "
+         "dueAt: %s, assets: [%s] }) { __typename ... on PostActionSuccess { post { id dueAt } } "
          "... on MutationError { message } } }") % (
         json.dumps(text, ensure_ascii=False), json.dumps(channel_id), sched,
-        json.dumps(due.strftime("%Y-%m-%dT%H:%M:%S.000Z")), json.dumps(asset_id))
+        json.dumps(due.strftime("%Y-%m-%dT%H:%M:%S.000Z")), items)
     r = gql(key, q)["createPost"]
     if "post" in r:
         return r["post"]["id"]
@@ -289,8 +320,8 @@ def check():
             bad.append(f"account '{r['account']}' is not in accounts.json (known: {', '.join(labels.values())})")
         if r["due"] < now - MAX_LATE:
             bad.append("time is in the past")
-        if not r["video"].startswith("http"):
-            bad.append("video is not a link")
+        if not r["media"] or not all(m.startswith("http") for m in r["media"]):
+            bad.append("video/image is not a link")
         if not r["text"]:
             bad.append("description is empty")
         if len(r["text"]) > 2200:
@@ -319,16 +350,22 @@ def main():
         raise SystemExit("SHEET_URL secret is empty")
     accounts = load_config()
     rows = load_rows(sheet_url)
-    state = {}
+    state, wiped = {}, False
     if os.path.exists(STATE_FILE):
         with open(STATE_FILE, encoding="utf-8") as f:
-            state = json.load(f)
+            raw = json.load(f)
+        if raw.get("_version") == 2:
+            state = raw["posts"]
+        else:
+            log("old state format found, starting fresh")
+            wiped = True
     now = datetime.now(timezone.utc)
     known = {a["label"].lower() for a in accounts}
     unknown = {r["account"] for r in rows if r["account"].lower() not in known}
     if unknown:
         log(f"note: sheet accounts without a usable config: {sorted(unknown)}")
-    limited_keys, changed, made = set(), False, 0
+    limited_keys, made = set(), 0
+    changed = wiped
 
     for acc in accounts:
         label, key = acc["label"], acc["_key"]
@@ -343,8 +380,12 @@ def main():
                        or r["account"].lower() == label.lower() and state.get(r["key"], {}).get("status") == "retry"),
                       key=lambda r: r["due"])
         log(f"[{label}] queue {queued}/{max_q}, {len(todo)} waiting in sheet")
+        streak = 0
         for r in todo:
             if slots <= 0:
+                break
+            if streak >= 3:
+                log("   3 failures in a row, pausing this account until the next run")
                 break
             due = r["due"]
             if due < now + MIN_LEAD:
@@ -358,18 +399,24 @@ def main():
                 continue
             try:
                 org = org_id(acc, key)
-                if not ent.get("asset"):
-                    org, asset = upload_asset(acc, key, r["video"], r["key"])
-                    ent["asset"] = asset["id"]
-                    if asset.get("status") != "ready":
-                        wait_ready(key, org, asset["id"])
-                else:
-                    wait_ready(key, org, ent["asset"])
-                pid = create_post(key, acc["channel_id"], r["text"], ent["asset"], due, sched)
+                if not ent.get("assets"):
+                    kinds = [sniff_kind(u) for u in r["media"]]
+                    if any(k == "video" for k, _ in kinds) and len(kinds) > 1:
+                        raise ApiError("a post can be one video or several images, not a mix")
+                    ent["assets"] = []
+                    for i, (u, (kind, ext)) in enumerate(zip(r["media"], kinds)):
+                        org, asset = upload_asset(acc, key, u, f"{r['key']}-{i}", ext)
+                        ent["assets"].append({"id": asset["id"], "kind": kind, "ready": asset.get("status") == "ready"})
+                for a in ent["assets"]:
+                    if not a["ready"]:
+                        wait_ready(key, org, a["id"])
+                        a["ready"] = True
+                pid = create_post(key, acc["channel_id"], r["text"], ent["assets"], due, sched)
                 state[r["key"]] = {"account": label, "status": "scheduled", "post": pid, "due": due.isoformat()}
                 log(f"   OK row {r['row']} -> {due.astimezone(TZ):%Y-%m-%d %H:%M}")
                 slots -= 1
                 made += 1
+                streak = 0
             except RateLimited as e:
                 log(f"   Buffer rate limit, pausing this key until next run ({e})")
                 limited_keys.add(key)
@@ -381,6 +428,7 @@ def main():
                 ent.update(account=label, due=due.isoformat(), attempts=ent.get("attempts", 0) + 1, error=str(e)[:200])
                 ent["status"] = "failed" if ent["attempts"] >= MAX_ATTEMPTS else "retry"
                 state[r["key"]] = ent
+                streak += 1
                 log(f"   FAIL row {r['row']} ({ent['status']}, try {ent['attempts']}): {e}")
             except (urllib.error.URLError, OSError, TimeoutError) as e:
                 log(f"   network problem on row {r['row']}: {e}")
@@ -394,7 +442,7 @@ def main():
         changed = True
     if changed and not DRY:
         with open(STATE_FILE, "w", encoding="utf-8") as f:
-            json.dump(state, f, indent=1, ensure_ascii=False, sort_keys=True)
+            json.dump({"_version": 2, "posts": state}, f, indent=1, ensure_ascii=False, sort_keys=True)
     log(f"done: {made} new posts scheduled")
 
 
