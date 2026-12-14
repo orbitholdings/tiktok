@@ -1,0 +1,10 @@
+{
+  "accounts": [
+    { "label": "acc1", "key_env": "BUFFER_KEY_1", "channel_id": "PASTE_CHANNEL_ID" },
+    { "label": "acc2", "key_env": "BUFFER_KEY_1", "channel_id": "PASTE_CHANNEL_ID" },
+    { "label": "acc3", "key_env": "BUFFER_KEY_1", "channel_id": "PASTE_CHANNEL_ID" },
+    { "label": "acc4", "key_env": "BUFFER_KEY_2", "channel_id": "PASTE_CHANNEL_ID" },
+    { "label": "acc5", "key_env": "BUFFER_KEY_2", "channel_id": "PASTE_CHANNEL_ID" },
+    { "label": "acc6", "key_env": "BUFFER_KEY_2", "channel_id": "PASTE_CHANNEL_ID" }
+  ]
+}

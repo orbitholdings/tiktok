@@ -1,0 +1,41 @@
+name: tiktok-scheduler
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "run = normal, setup = print my channel IDs, check = test my sheet only"
+        default: "run"
+        type: choice
+        options: [run, setup, check]
+concurrency:
+  group: scheduler
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run
+        env:
+          SHEET_URL: ${{ secrets.SHEET_URL }}
+          BUFFER_KEY_1: ${{ secrets.BUFFER_KEY_1 }}
+          BUFFER_KEY_2: ${{ secrets.BUFFER_KEY_2 }}
+          BUFFER_KEY_3: ${{ secrets.BUFFER_KEY_3 }}
+          BUFFER_KEY_4: ${{ secrets.BUFFER_KEY_4 }}
+        run: |
+          CMD="${{ github.event.inputs.command }}"
+          if [ "$CMD" = "setup" ] || [ "$CMD" = "check" ]; then python scheduler.py "$CMD"; else python scheduler.py; fi
+      - name: Save state
+        run: |
+          git config user.name "scheduler-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add state.json
+          git diff --cached --quiet || (git commit -m "state" && git pull --rebase && git push)

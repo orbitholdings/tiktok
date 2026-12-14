@@ -1,0 +1,401 @@
+#!/usr/bin/env python3
+"""TikTok scheduler: reads a Google Sheet and keeps every Buffer channel's queue topped up.
+
+Run:    python scheduler.py          (normal run, every 5 min from GitHub Actions)
+Setup:  python scheduler.py setup    (prints your Buffer channel IDs)
+Test:   DRY_RUN=1 python scheduler.py
+"""
+import base64, csv, hashlib, io, json, os, re, shutil, sys, tempfile, time
+import urllib.error, urllib.request
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+API_URL = os.environ.get("BUFFER_API_URL", "https://api.buffer.com")
+UPLOAD_URL = os.environ.get("BUFFER_UPLOAD_URL", "https://uploads.buffer.com")
+TZ = ZoneInfo(os.environ.get("TIMEZONE", "Africa/Cairo"))
+MIN_LEAD = timedelta(minutes=int(os.environ.get("MIN_LEAD_MINUTES", "3")))
+MAX_LATE = timedelta(minutes=int(os.environ.get("MAX_LATE_MINUTES", "120")))
+STATE_FILE = os.environ.get("STATE_FILE", os.path.join(HERE, "state.json"))
+CONFIG_FILE = os.environ.get("CONFIG_FILE", os.path.join(HERE, "accounts.json"))
+DRY = os.environ.get("DRY_RUN") == "1"
+MAX_ATTEMPTS = 3
+UA = "tiktok-scheduler/1.0"
+VIDEO_EXT = {"mp4", "mov", "m4v", "avi", "webm"}
+LIMIT_WORDS = ("limit", "maximum", "too many", "quota", "queue is full")
+
+
+class ApiError(Exception):
+    def __init__(self, msg, limit=False):
+        super().__init__(msg)
+        self.limit = limit
+
+
+class RateLimited(Exception):
+    pass
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def http(method, url, headers=None, data=None, timeout=120):
+    h = {"User-Agent": UA}
+    h.update(headers or {})
+    req = urllib.request.Request(url, data=data, method=method, headers=h)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return (getattr(r, "status", None) or 200), {k.lower(): v for k, v in r.headers.items()}, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read()
+
+
+def gql(key, query):
+    st, h, b = http("POST", API_URL, {"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                    json.dumps({"query": query}).encode())
+    if st == 429:
+        raise RateLimited(h.get("retry-after", "?"))
+    try:
+        j = json.loads(b)
+    except ValueError:
+        raise ApiError(f"HTTP {st}: {b[:200]!r}")
+    if j.get("errors"):
+        msg = "; ".join(e.get("message", "?") for e in j["errors"])
+        if any(e.get("extensions", {}).get("code") == "RATE_LIMIT_EXCEEDED" for e in j["errors"]):
+            raise RateLimited(msg)
+        raise ApiError(msg)
+    return j["data"]
+
+
+# ---------- sheet ----------
+ALIASES = {
+    "account": ("account", "acc", "حساب", "الحساب"),
+    "time": ("time", "date", "datetime", "post_time", "schedule", "ميعاد", "الميعاد", "الوقت"),
+    "video": ("video", "video_url", "url", "link", "رابط", "الفيديو"),
+    "description": ("description", "caption", "text", "desc", "الوصف"),
+}
+TIME_FORMATS = ["%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S",
+                "%Y/%m/%d %H:%M", "%Y/%m/%d %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y %H:%M:%S",
+                "%m/%d/%Y %H:%M", "%m/%d/%Y %H:%M:%S"]
+
+
+def normalize_sheet_url(u):
+    m = re.search(r"docs\.google\.com/spreadsheets/d/([\w-]+)", u)
+    if m and "/pub" not in u and "output=csv" not in u and "format=csv" not in u:
+        g = re.search(r"gid=(\d+)", u)
+        return f"https://docs.google.com/spreadsheets/d/{m.group(1)}/export?format=csv&gid={g.group(1) if g else 0}"
+    return u
+
+
+def direct_video_url(u):
+    u = u.strip()
+    m = re.search(r"drive\.google\.com/file/d/([\w-]+)", u) or re.search(r"drive\.google\.com/.*[?&]id=([\w-]+)", u)
+    if m:
+        return f"https://drive.usercontent.google.com/download?id={m.group(1)}&export=download&confirm=t"
+    if "dropbox.com" in u:
+        u = re.sub(r"[?&]dl=0", "", u)
+        return u + ("&" if "?" in u else "?") + "dl=1"
+    return u
+
+
+def parse_time(s):
+    s = s.strip()
+    for f in TIME_FORMATS:
+        try:
+            return datetime.strptime(s, f).replace(tzinfo=TZ).astimezone(timezone.utc)
+        except ValueError:
+            pass
+    return None
+
+
+def load_rows(url):
+    st, _, body = http("GET", normalize_sheet_url(url))
+    if st != 200:
+        raise SystemExit(f"Could not read the sheet (HTTP {st}). Make sure it is shared 'Anyone with the link can view'.")
+    text = body.decode("utf-8-sig")
+    if text.lstrip().lower().startswith("<!doctype html") or "<html" in text[:200].lower():
+        raise SystemExit("The sheet link returned a web page, not CSV. Share the sheet as 'Anyone with the link can view'.")
+    reader = csv.reader(io.StringIO(text))
+    header = [h.strip().lower() for h in next(reader, [])]
+    idx = {}
+    for field, names in ALIASES.items():
+        for n in names:
+            if n in header:
+                idx[field] = header.index(n)
+                break
+    missing = [f for f in ALIASES if f not in idx]
+    if missing:
+        raise SystemExit(f"Sheet is missing columns: {missing}. Needed: account, time, video, description")
+    rows = []
+    for n, r in enumerate(reader, start=2):
+        if not any(c.strip() for c in r):
+            continue
+        get = lambda f: r[idx[f]].strip() if idx[f] < len(r) else ""
+        due = parse_time(get("time"))
+        if not get("account") or not get("video"):
+            log(f"row {n}: skipped (account or video empty)")
+            continue
+        if due is None:
+            log(f"row {n}: skipped, cannot read time '{get('time')}' (use 2026-12-15 18:30)")
+            continue
+        acc, vid = get("account"), direct_video_url(get("video"))
+        key = hashlib.sha1(f"{acc.lower()}|{due.isoformat()}|{vid}".encode()).hexdigest()[:16]
+        rows.append({"key": key, "account": acc, "due": due, "video": vid, "text": get("description"), "row": n})
+    return rows
+
+
+# ---------- buffer ----------
+_org_cache = {}
+
+
+def org_id(acc, key):
+    if acc.get("organization_id"):
+        return acc["organization_id"]
+    if key not in _org_cache:
+        _org_cache[key] = gql(key, "query { account { organizations { id } } }")["account"]["organizations"][0]["id"]
+    return _org_cache[key]
+
+
+def wait_ready(key, org, asset_id):
+    for delay in (0, 5, 10, 20, 40, 60, 60):
+        time.sleep(delay)
+        d = gql(key, f'query {{ assets(input: {{ organizationId: {json.dumps(org)}, ids: [{json.dumps(asset_id)}] }}) '
+                     f'{{ edges {{ node {{ id status }} }} }} }}')
+        edges = d["assets"]["edges"]
+        status = edges[0]["node"]["status"] if edges else "missing"
+        if status == "ready":
+            return
+        if status in ("failed", "missing"):
+            raise ApiError(f"asset {status}")
+    raise ApiError("video still processing, will retry next run")
+
+
+def upload_file_fallback(key, org, url, name):
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".mp4")
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=300) as r:
+            if "text/html" in r.headers.get("Content-Type", ""):
+                raise ApiError("video link opens a web page, not a file (set sharing to 'Anyone with the link')")
+            shutil.copyfileobj(r, tmp, 1 << 20)
+        tmp.close()
+        size = os.path.getsize(tmp.name)
+        if size > 100 * 1024 * 1024:
+            raise ApiError("video is over 100 MB, compress it")
+        b64 = lambda s: base64.b64encode(s.encode()).decode()
+        with open(tmp.name, "rb") as f:
+            st, _, body = http("POST", f"{UPLOAD_URL}/uploads", {
+                "Authorization": f"Bearer {key}", "Tus-Resumable": "1.0.0",
+                "Content-Type": "application/offset+octet-stream", "Upload-Length": str(size),
+                "Content-Length": str(size),
+                "Upload-Metadata": f"filename {b64(name)},organizationId {b64(org)}"}, f, timeout=600)
+        if st == 429:
+            raise RateLimited("upload")
+        if st not in (200, 201):
+            raise ApiError(f"file upload failed HTTP {st}: {body[:200]!r}")
+        return json.loads(body)
+    finally:
+        os.unlink(tmp.name)
+
+
+def upload_asset(acc, key, video_url, name_key):
+    org = org_id(acc, key)
+    ext = video_url.split("?")[0].rsplit(".", 1)[-1].lower()
+    name = f"{name_key}.{ext if ext in VIDEO_EXT else 'mp4'}"
+    st, _, body = http("POST", f"{UPLOAD_URL}/uploads/url", {
+        "Authorization": f"Bearer {key}", "Content-Type": "application/json", "Prefer": "wait=60"},
+        json.dumps({"url": video_url, "metadata": {"name": name, "organizationId": org}}).encode(), timeout=150)
+    if st == 429:
+        raise RateLimited("upload")
+    if st in (200, 201, 202):
+        asset = json.loads(body)
+    elif st in (400, 422, 502, 504):
+        log("   Buffer could not fetch the link, downloading the file myself...")
+        asset = upload_file_fallback(key, org, video_url, name)
+    else:
+        raise ApiError(f"upload HTTP {st}: {body[:200]!r}")
+    return org, asset
+
+
+def create_post(key, channel_id, text, asset_id, due, sched):
+    q = ("mutation { createPost(input: { text: %s, channelId: %s, schedulingType: %s, mode: customScheduled, "
+         "dueAt: %s, assets: [{ video: { id: %s } }] }) { __typename ... on PostActionSuccess { post { id dueAt } } "
+         "... on MutationError { message } } }") % (
+        json.dumps(text, ensure_ascii=False), json.dumps(channel_id), sched,
+        json.dumps(due.strftime("%Y-%m-%dT%H:%M:%S.000Z")), json.dumps(asset_id))
+    r = gql(key, q)["createPost"]
+    if "post" in r:
+        return r["post"]["id"]
+    msg = r.get("message") or r.get("__typename", "unknown error")
+    raise ApiError(msg, limit=any(w in msg.lower() for w in LIMIT_WORDS))
+
+
+# ---------- main ----------
+def load_config():
+    with open(CONFIG_FILE, encoding="utf-8") as f:
+        accounts = json.load(f)["accounts"]
+    ok = []
+    for a in accounts:
+        key = os.environ.get(a.get("key_env", ""), "").strip()
+        if not key:
+            log(f"[{a.get('label')}] skipped: secret {a.get('key_env')} is empty")
+        elif not a.get("channel_id") or str(a["channel_id"]).startswith("PASTE"):
+            log(f"[{a.get('label')}] skipped: channel_id not filled in accounts.json (run the 'setup' command)")
+        else:
+            a["_key"] = key
+            ok.append(a)
+    return ok
+
+
+def setup():
+    with open(CONFIG_FILE, encoding="utf-8") as f:
+        envs = sorted({a["key_env"] for a in json.load(f)["accounts"]})
+    for env in envs:
+        key = os.environ.get(env, "").strip()
+        log(f"\n=== {env} ===")
+        if not key:
+            log("empty secret, skipped")
+            continue
+        try:
+            orgs = gql(key, "query { account { organizations { id } } }")["account"]["organizations"]
+            for o in orgs:
+                log(f"organization_id: {o['id']}")
+                try:
+                    chans = gql(key, f'query {{ channels(input: {{ organizationId: "{o["id"]}" }}) {{ id service type name }} }}')["channels"]
+                except ApiError:
+                    chans = gql(key, f'query {{ channels(input: {{ organizationId: "{o["id"]}" }}) {{ id service type }} }}')["channels"]
+                for c in chans:
+                    log(f"  channel_id: {c['id']}   service: {c.get('service')}   name: {c.get('name', '')}")
+        except (ApiError, RateLimited) as e:
+            log(f"error: {e}")
+
+
+def check():
+    """Validate the sheet without scheduling anything."""
+    sheet_url = os.environ.get("SHEET_URL", "").strip()
+    if not sheet_url:
+        raise SystemExit("SHEET_URL secret is empty")
+    with open(CONFIG_FILE, encoding="utf-8") as f:
+        labels = {a["label"].lower(): a["label"] for a in json.load(f)["accounts"]}
+    rows = load_rows(sheet_url)
+    now = datetime.now(timezone.utc)
+    problems = 0
+    seen = set()
+    per = {}
+    for r in rows:
+        bad = []
+        if r["account"].lower() not in labels:
+            bad.append(f"account '{r['account']}' is not in accounts.json (known: {', '.join(labels.values())})")
+        if r["due"] < now - MAX_LATE:
+            bad.append("time is in the past")
+        if not r["video"].startswith("http"):
+            bad.append("video is not a link")
+        if not r["text"]:
+            bad.append("description is empty")
+        if len(r["text"]) > 2200:
+            bad.append("description is longer than 2200 characters")
+        dup = (r["account"].lower(), r["due"])
+        if dup in seen:
+            bad.append("same account and same time appears twice")
+        seen.add(dup)
+        per.setdefault(r["account"].lower(), []).append(r)
+        if bad:
+            problems += 1
+            log(f"row {r['row']}: PROBLEM - " + "; ".join(bad))
+    for lab, rs in sorted(per.items()):
+        ts = sorted(x["due"] for x in rs)
+        log(f"[{labels.get(lab, lab)}] {len(rs)} posts, first {ts[0].astimezone(TZ):%Y-%m-%d %H:%M}, last {ts[-1].astimezone(TZ):%Y-%m-%d %H:%M} (Cairo time)")
+    log("RESULT: " + ("everything looks fine" if not problems else f"{problems} rows need fixing before running"))
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "setup":
+        return setup()
+    if len(sys.argv) > 1 and sys.argv[1] == "check":
+        return check()
+    sheet_url = os.environ.get("SHEET_URL", "").strip()
+    if not sheet_url:
+        raise SystemExit("SHEET_URL secret is empty")
+    accounts = load_config()
+    rows = load_rows(sheet_url)
+    state = {}
+    if os.path.exists(STATE_FILE):
+        with open(STATE_FILE, encoding="utf-8") as f:
+            state = json.load(f)
+    now = datetime.now(timezone.utc)
+    known = {a["label"].lower() for a in accounts}
+    unknown = {r["account"] for r in rows if r["account"].lower() not in known}
+    if unknown:
+        log(f"note: sheet accounts without a usable config: {sorted(unknown)}")
+    limited_keys, changed, made = set(), False, 0
+
+    for acc in accounts:
+        label, key = acc["label"], acc["_key"]
+        if key in limited_keys:
+            continue
+        max_q = int(acc.get("max_queue", 10))
+        sched = acc.get("scheduling_type", "automatic")
+        queued = sum(1 for s in state.values() if s.get("account") == label and s.get("status") == "scheduled"
+                     and datetime.fromisoformat(s["due"]) > now)
+        slots = max_q - queued
+        todo = sorted((r for r in rows if r["account"].lower() == label.lower() and r["key"] not in state
+                       or r["account"].lower() == label.lower() and state.get(r["key"], {}).get("status") == "retry"),
+                      key=lambda r: r["due"])
+        log(f"[{label}] queue {queued}/{max_q}, {len(todo)} waiting in sheet")
+        for r in todo:
+            if slots <= 0:
+                break
+            due = r["due"]
+            if due < now + MIN_LEAD:
+                if now - due > MAX_LATE:
+                    continue  # too old, ignore
+                due = now + MIN_LEAD
+            ent = state.get(r["key"], {"attempts": 0})
+            if DRY:
+                log(f"   DRY: would schedule row {r['row']} at {due.astimezone(TZ):%Y-%m-%d %H:%M}")
+                slots -= 1
+                continue
+            try:
+                org = org_id(acc, key)
+                if not ent.get("asset"):
+                    org, asset = upload_asset(acc, key, r["video"], r["key"])
+                    ent["asset"] = asset["id"]
+                    if asset.get("status") != "ready":
+                        wait_ready(key, org, asset["id"])
+                else:
+                    wait_ready(key, org, ent["asset"])
+                pid = create_post(key, acc["channel_id"], r["text"], ent["asset"], due, sched)
+                state[r["key"]] = {"account": label, "status": "scheduled", "post": pid, "due": due.isoformat()}
+                log(f"   OK row {r['row']} -> {due.astimezone(TZ):%Y-%m-%d %H:%M}")
+                slots -= 1
+                made += 1
+            except RateLimited as e:
+                log(f"   Buffer rate limit, pausing this key until next run ({e})")
+                limited_keys.add(key)
+                break
+            except ApiError as e:
+                if e.limit:
+                    log(f"   queue full on Buffer side: {e}")
+                    break
+                ent.update(account=label, due=due.isoformat(), attempts=ent.get("attempts", 0) + 1, error=str(e)[:200])
+                ent["status"] = "failed" if ent["attempts"] >= MAX_ATTEMPTS else "retry"
+                state[r["key"]] = ent
+                log(f"   FAIL row {r['row']} ({ent['status']}, try {ent['attempts']}): {e}")
+            except (urllib.error.URLError, OSError, TimeoutError) as e:
+                log(f"   network problem on row {r['row']}: {e}")
+                break
+            changed = True
+
+    changed = changed or made > 0
+    cutoff = now - timedelta(days=3)
+    for k in [k for k, s in state.items() if datetime.fromisoformat(s["due"]) < cutoff]:
+        del state[k]
+        changed = True
+    if changed and not DRY:
+        with open(STATE_FILE, "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=1, ensure_ascii=False, sort_keys=True)
+    log(f"done: {made} new posts scheduled")
+
+
+if __name__ == "__main__":
+    main()
