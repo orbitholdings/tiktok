@@ -83,7 +83,8 @@ def normalize_sheet_url(u):
     m = re.search(r"docs\.google\.com/spreadsheets/d/([\w-]+)", u)
     if m and "/pub" not in u and "output=csv" not in u and "format=csv" not in u:
         g = re.search(r"gid=(\d+)", u)
-        return f"https://docs.google.com/spreadsheets/d/{m.group(1)}/export?format=csv&gid={g.group(1) if g else 0}"
+        base = f"https://docs.google.com/spreadsheets/d/{m.group(1)}/export?format=csv"
+        return base + (f"&gid={g.group(1)}" if g else "")
     return u
 
 
