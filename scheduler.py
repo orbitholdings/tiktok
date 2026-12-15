@@ -5,7 +5,7 @@ Run:    python scheduler.py          (normal run, every 5 min from GitHub Action
 Setup:  python scheduler.py setup    (prints your Buffer channel IDs)
 Test:   DRY_RUN=1 python scheduler.py
 """
-import base64, csv, hashlib, io, json, os, re, shutil, sys, tempfile, time
+import base64, csv, hashlib, io, json, os, re, shutil, sys, tempfile, time, uuid
 import urllib.error, urllib.request
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -13,6 +13,9 @@ from zoneinfo import ZoneInfo
 HERE = os.path.dirname(os.path.abspath(__file__))
 API_URL = os.environ.get("BUFFER_API_URL", "https://api.buffer.com")
 UPLOAD_URL = os.environ.get("BUFFER_UPLOAD_URL", "https://uploads.buffer.com")
+ZERNIO_URL = os.environ.get("ZERNIO_API_URL", "https://zernio.com/api/v1")
+CTYPES = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp", "gif": "image/gif",
+          "mp4": "video/mp4", "mov": "video/quicktime", "webm": "video/webm", "avi": "video/x-msvideo"}
 TZ = ZoneInfo(os.environ.get("TIMEZONE", "Africa/Cairo"))
 MIN_LEAD = timedelta(minutes=int(os.environ.get("MIN_LEAD_MINUTES", "3")))
 MAX_LATE = timedelta(minutes=int(os.environ.get("MAX_LATE_MINUTES", "120")))
@@ -23,6 +26,17 @@ MAX_ATTEMPTS = 3
 UA = "tiktok-scheduler/1.0"
 VIDEO_EXT = {"mp4", "mov", "m4v", "avi", "webm"}
 LIMIT_WORDS = ("limit", "maximum", "too many", "quota", "queue is full")
+
+
+def secret(name):
+    """Read a secret from its own env var, or from the ALL_SECRETS json GitHub passes in."""
+    v = os.environ.get(name, "").strip()
+    if v:
+        return v
+    try:
+        return str(json.loads(os.environ.get("ALL_SECRETS") or "{}").get(name, "")).strip()
+    except ValueError:
+        return ""
 
 
 class ApiError(Exception):
@@ -211,6 +225,10 @@ def sniff_kind(url):
             ctype = r.headers.get("Content-Type", "")
     except urllib.error.HTTPError as e:
         raise ApiError(f"cannot open the link (HTTP {e.code}), check sharing = Anyone with the link")
+    return sniff_bytes(head, ctype)
+
+
+def sniff_bytes(head, ctype=""):
     if head[:4] == b"\x89PNG":
         return "image", "png"
     if head[:3] == b"\xff\xd8\xff":
@@ -263,12 +281,121 @@ def create_post(key, channel_id, text, assets, due, sched):
 
 
 # ---------- main ----------
+def download_media(url):
+    """Download a link to a temp file; returns (path, kind, ext)."""
+    tmp = tempfile.NamedTemporaryFile(delete=False)
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=300) as r:
+            ctype = r.headers.get("Content-Type", "")
+            shutil.copyfileobj(r, tmp, 1 << 20)
+        tmp.close()
+        with open(tmp.name, "rb") as f:
+            kind, ext = sniff_bytes(f.read(4096), ctype)
+        return tmp.name, kind, ext
+    except urllib.error.HTTPError as e:
+        tmp.close()
+        os.unlink(tmp.name)
+        raise ApiError(f"cannot open the link (HTTP {e.code}), check sharing = Anyone with the link")
+    except Exception:
+        tmp.close()
+        os.unlink(tmp.name)
+        raise
+
+
+def zernio_api(key, method, path, body=None, headers=None):
+    h = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    h.update(headers or {})
+    st, hd, b = http(method, f"{ZERNIO_URL}{path}", h, json.dumps(body).encode() if body is not None else None)
+    if st == 429:
+        raise RateLimited(hd.get("retry-after", "?"))
+    try:
+        j = json.loads(b) if b else {}
+    except ValueError:
+        j = {"raw": b[:200].decode("utf-8", "replace")}
+    return st, j
+
+
+def zernio_err(j):
+    return str(j.get("error") or j.get("message") or j)[:250]
+
+
+def zernio_upload(key, path, name, ext):
+    ctype = CTYPES[ext]
+    st, j = zernio_api(key, "POST", "/media/presign", {"filename": name, "contentType": ctype})
+    if st not in (200, 201) or "uploadUrl" not in j:
+        raise ApiError(f"upload prepare failed (HTTP {st}): {zernio_err(j)}")
+    size = os.path.getsize(path)
+    with open(path, "rb") as f:
+        st2, _, b2 = http("PUT", j["uploadUrl"], {"Content-Type": ctype, "Content-Length": str(size)}, f, timeout=600)
+    if st2 not in (200, 201, 204):
+        raise ApiError(f"file upload failed (HTTP {st2}): {b2[:150]!r}")
+    return j["publicUrl"]
+
+
+def schedule_zernio(acc, key, r, due, ent):
+    if not ent.get("media"):
+        got = []
+        try:
+            for u in r["media"]:
+                got.append(download_media(u))
+            if any(k == "video" for _, k, _ in got) and len(got) > 1:
+                raise ApiError("a post can be one video or several images, not a mix")
+            ent["media"] = [{"type": kind, "url": zernio_upload(key, p, f"{r['key']}-{i}.{ext}", ext)}
+                            for i, (p, kind, ext) in enumerate(got)]
+        finally:
+            for p, _, _ in got:
+                os.unlink(p)
+    is_video = ent["media"][0]["type"] == "video"
+    data = {"privacyLevel": acc.get("privacy_level", "PUBLIC_TO_EVERYONE"), "allowComment": True,
+            "contentPreviewConfirmed": True, "expressConsentGiven": True}
+    if is_video:
+        data.update(allowDuet=True, allowStitch=True)
+    elif acc.get("auto_add_music", True):
+        data["autoAddMusic"] = True
+    base = {"content": r["text"], "mediaItems": ent["media"],
+            "scheduledFor": due.strftime("%Y-%m-%dT%H:%M:%SZ")}
+    hdr = {"Idempotency-Key": str(uuid.uuid5(uuid.NAMESPACE_URL, "tiktok-scheduler/" + r["key"]))}
+    variants = (
+        {**base, "platforms": [{"platform": "tiktok", "accountId": acc["channel_id"], "platformSpecificData": data}]},
+        {**base, "platforms": [{"platform": "tiktok", "accountId": acc["channel_id"]}],
+         "tiktokSettings": {re.sub(r"([A-Z])", lambda m: "_" + m.group(1).lower(), k): v for k, v in data.items()}},
+    )
+    for i, body in enumerate(variants):
+        st, j = zernio_api(key, "POST", "/posts", body, hdr)
+        if st in (200, 201, 207):
+            post = j.get("post") or {}
+            if post.get("status") == "failed":
+                raise ApiError("Zernio could not publish: " + json.dumps(post.get("platforms", post))[:250])
+            time.sleep(2)  # stay under Zernio's request limit
+            return post.get("_id") or post.get("id") or "ok"
+        if st != 400 or i == len(variants) - 1:
+            raise ApiError(f"Zernio HTTP {st}: {zernio_err(j)}")
+
+
+def schedule_buffer(acc, key, r, due, ent):
+    org = org_id(acc, key)
+    if not ent.get("assets"):
+        kinds = [sniff_kind(u) for u in r["media"]]
+        if any(k == "video" for k, _ in kinds) and len(kinds) > 1:
+            raise ApiError("a post can be one video or several images, not a mix")
+        ent["assets"] = []
+        for i, (u, (kind, ext)) in enumerate(zip(r["media"], kinds)):
+            org, asset = upload_asset(acc, key, u, f"{r['key']}-{i}", ext)
+            ent["assets"].append({"id": asset["id"], "kind": kind, "ready": asset.get("status") == "ready"})
+    for a in ent["assets"]:
+        if not a["ready"]:
+            wait_ready(key, org, a["id"])
+            a["ready"] = True
+    return create_post(key, acc["channel_id"], r["text"], ent["assets"], due, acc.get("scheduling_type", "automatic"))
+
+
 def load_config():
     with open(CONFIG_FILE, encoding="utf-8") as f:
         accounts = json.load(f)["accounts"]
     ok = []
     for a in accounts:
-        key = os.environ.get(a.get("key_env", ""), "").strip()
+        key = secret(a.get("key_env", ""))
         if not key:
             log(f"[{a.get('label')}] skipped: secret {a.get('key_env')} is empty")
         elif not a.get("channel_id") or str(a["channel_id"]).startswith("PASTE"):
@@ -281,12 +408,26 @@ def load_config():
 
 def setup():
     with open(CONFIG_FILE, encoding="utf-8") as f:
-        envs = sorted({a["key_env"] for a in json.load(f)["accounts"]})
-    for env in envs:
-        key = os.environ.get(env, "").strip()
-        log(f"\n=== {env} ===")
+        provs = {a["key_env"]: a.get("provider", "buffer") for a in json.load(f)["accounts"]}
+    for n in range(1, 5):
+        for prefix, prov in (("BUFFER_KEY_", "buffer"), ("ZERNIO_KEY_", "zernio")):
+            if secret(prefix + str(n)):
+                provs.setdefault(prefix + str(n), prov)
+    for env in sorted(provs):
+        key = secret(env)
+        log(f"\n=== {env} ({provs[env]}) ===")
         if not key:
             log("empty secret, skipped")
+            continue
+        if provs[env] == "zernio":
+            st, j = zernio_api(key, "GET", "/accounts")
+            if st != 200:
+                log(f"error HTTP {st}: {zernio_err(j)}")
+                continue
+            items = j.get("accounts", j) if isinstance(j, dict) else j
+            for a in items:
+                log(f"  channel_id: {a.get('_id') or a.get('id')}   service: {a.get('platform')}   "
+                    f"name: {a.get('username') or a.get('displayName') or a.get('name') or ''}")
             continue
         try:
             orgs = gql(key, "query { account { organizations { id } } }")["account"]["organizations"]
@@ -304,7 +445,7 @@ def setup():
 
 def check():
     """Validate the sheet without scheduling anything."""
-    sheet_url = os.environ.get("SHEET_URL", "").strip()
+    sheet_url = secret("SHEET_URL")
     if not sheet_url:
         raise SystemExit("SHEET_URL secret is empty")
     with open(CONFIG_FILE, encoding="utf-8") as f:
@@ -345,7 +486,7 @@ def main():
         return setup()
     if len(sys.argv) > 1 and sys.argv[1] == "check":
         return check()
-    sheet_url = os.environ.get("SHEET_URL", "").strip()
+    sheet_url = secret("SHEET_URL")
     if not sheet_url:
         raise SystemExit("SHEET_URL secret is empty")
     accounts = load_config()
@@ -371,8 +512,8 @@ def main():
         label, key = acc["label"], acc["_key"]
         if key in limited_keys:
             continue
-        max_q = int(acc.get("max_queue", 10))
-        sched = acc.get("scheduling_type", "automatic")
+        zern_acc = acc.get("provider", "buffer") == "zernio"
+        max_q = int(acc.get("max_queue", 100 if zern_acc else 10))
         queued = sum(1 for s in state.values() if s.get("account") == label and s.get("status") == "scheduled"
                      and datetime.fromisoformat(s["due"]) > now)
         slots = max_q - queued
@@ -398,32 +539,19 @@ def main():
                 slots -= 1
                 continue
             try:
-                org = org_id(acc, key)
-                if not ent.get("assets"):
-                    kinds = [sniff_kind(u) for u in r["media"]]
-                    if any(k == "video" for k, _ in kinds) and len(kinds) > 1:
-                        raise ApiError("a post can be one video or several images, not a mix")
-                    ent["assets"] = []
-                    for i, (u, (kind, ext)) in enumerate(zip(r["media"], kinds)):
-                        org, asset = upload_asset(acc, key, u, f"{r['key']}-{i}", ext)
-                        ent["assets"].append({"id": asset["id"], "kind": kind, "ready": asset.get("status") == "ready"})
-                for a in ent["assets"]:
-                    if not a["ready"]:
-                        wait_ready(key, org, a["id"])
-                        a["ready"] = True
-                pid = create_post(key, acc["channel_id"], r["text"], ent["assets"], due, sched)
+                pid = (schedule_zernio if zern_acc else schedule_buffer)(acc, key, r, due, ent)
                 state[r["key"]] = {"account": label, "status": "scheduled", "post": pid, "due": due.isoformat()}
                 log(f"   OK row {r['row']} -> {due.astimezone(TZ):%Y-%m-%d %H:%M}")
                 slots -= 1
                 made += 1
                 streak = 0
             except RateLimited as e:
-                log(f"   Buffer rate limit, pausing this key until next run ({e})")
+                log(f"   rate limit, pausing this key until next run ({e})")
                 limited_keys.add(key)
                 break
             except ApiError as e:
                 if e.limit:
-                    log(f"   queue full on Buffer side: {e}")
+                    log(f"   queue full on the platform side: {e}")
                     break
                 ent.update(account=label, due=due.isoformat(), attempts=ent.get("attempts", 0) + 1, error=str(e)[:200])
                 ent["status"] = "failed" if ent["attempts"] >= MAX_ATTEMPTS else "retry"
