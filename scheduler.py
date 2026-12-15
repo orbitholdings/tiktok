@@ -443,6 +443,44 @@ def setup():
             log(f"error: {e}")
 
 
+def delete_buffer_post(key, post_id):
+    d = gql(key, 'mutation { deletePost(input: { id: %s }) { __typename ... on DeletePostSuccess { id } } }' % json.dumps(post_id))
+    res = d["deletePost"]
+    if res.get("__typename") != "DeletePostSuccess":
+        raise ApiError(f"Buffer answered {res.get('__typename')}")
+
+
+def migrate_from_buffer(state, accounts, now):
+    """Accounts switched to Zernio: remove their still-waiting Buffer posts so Zernio takes over (no double posting)."""
+    moved = {a["label"] for a in accounts if a.get("provider") == "zernio"}
+    keys = [secret(f"BUFFER_KEY_{i}") for i in range(1, 5)]
+    keys = [k for k in keys if k]
+    changed = False
+    for k, st in list(state.items()):
+        if st.get("account") not in moved or st.get("provider", "buffer") != "buffer":
+            continue
+        if st.get("status") != "scheduled" or datetime.fromisoformat(st["due"]) <= now:
+            continue
+        if DRY:
+            log(f"   DRY: would delete Buffer post for {st['account']} due {st['due']}")
+            continue
+        for key in keys:
+            try:
+                delete_buffer_post(key, st["post"])
+                del state[k]
+                changed = True
+                log(f"   removed old Buffer post for {st['account']} ({st['due'][:16]} UTC), Zernio will repost it")
+                break
+            except RateLimited:
+                log("   Buffer rate limit while removing old posts, will continue next run")
+                return changed
+            except ApiError:
+                continue
+        else:
+            log(f"   could not remove Buffer post for {st['account']} ({st['due'][:16]} UTC), left as is")
+    return changed
+
+
 def check():
     """Validate the sheet without scheduling anything."""
     sheet_url = secret("SHEET_URL")
@@ -507,6 +545,8 @@ def main():
         log(f"note: sheet accounts without a usable config: {sorted(unknown)}")
     limited_keys, made = set(), 0
     changed = wiped
+    if migrate_from_buffer(state, accounts, now):
+        changed = True
 
     for acc in accounts:
         label, key = acc["label"], acc["_key"]
@@ -540,7 +580,8 @@ def main():
                 continue
             try:
                 pid = (schedule_zernio if zern_acc else schedule_buffer)(acc, key, r, due, ent)
-                state[r["key"]] = {"account": label, "status": "scheduled", "post": pid, "due": due.isoformat()}
+                state[r["key"]] = {"account": label, "provider": "zernio" if zern_acc else "buffer", "status": "scheduled",
+                                   "post": pid, "due": due.isoformat()}
                 log(f"   OK row {r['row']} -> {due.astimezone(TZ):%Y-%m-%d %H:%M}")
                 slots -= 1
                 made += 1
