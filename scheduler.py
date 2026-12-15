@@ -444,10 +444,11 @@ def setup():
 
 
 def delete_buffer_post(key, post_id):
-    d = gql(key, 'mutation { deletePost(input: { id: %s }) { __typename ... on DeletePostSuccess { id } } }' % json.dumps(post_id))
+    d = gql(key, 'mutation { deletePost(input: { id: %s }) { __typename ... on DeletePostSuccess { id } '
+                 '... on VoidMutationError { message } } }' % json.dumps(post_id))
     res = d["deletePost"]
     if res.get("__typename") != "DeletePostSuccess":
-        raise ApiError(f"Buffer answered {res.get('__typename')}")
+        raise ApiError(f"{res.get('__typename')}: {res.get('message', '')}")
 
 
 def migrate_from_buffer(state, accounts, now):
@@ -455,7 +456,7 @@ def migrate_from_buffer(state, accounts, now):
     moved = {a["label"] for a in accounts if a.get("provider") == "zernio"}
     keys = [secret(f"BUFFER_KEY_{i}") for i in range(1, 5)]
     keys = [k for k in keys if k]
-    changed = False
+    changed, reasons, failed = False, set(), 0
     for k, st in list(state.items()):
         if st.get("account") not in moved or st.get("provider", "buffer") != "buffer":
             continue
@@ -474,10 +475,13 @@ def migrate_from_buffer(state, accounts, now):
             except RateLimited:
                 log("   Buffer rate limit while removing old posts, will continue next run")
                 return changed
-            except ApiError:
-                continue
+            except ApiError as e:
+                reasons.add(str(e)[:200])
         else:
-            log(f"   could not remove Buffer post for {st['account']} ({st['due'][:16]} UTC), left as is")
+            failed += 1
+    if failed:
+        log(f"   could not remove {failed} old Buffer posts (they stay on Buffer and will still publish). Reason: "
+            + " | ".join(sorted(reasons) or ["no Buffer key found in secrets"]))
     return changed
 
 
