@@ -45,6 +45,10 @@ class ApiError(Exception):
         self.limit = limit
 
 
+class SheetError(Exception):
+    pass
+
+
 class RateLimited(Exception):
     pass
 
@@ -123,13 +127,17 @@ def parse_time(s):
     return None
 
 
-def load_rows(url):
-    st, _, body = http("GET", normalize_sheet_url(url))
+def load_rows(url, account=None):
+    """Read one sheet. With account=<label> the sheet belongs to that account and needs no account column."""
+    try:
+        st, _, body = http("GET", normalize_sheet_url(url))
+    except (urllib.error.URLError, OSError) as e:
+        raise SheetError(f"could not reach the sheet ({e})")
     if st != 200:
-        raise SystemExit(f"Could not read the sheet (HTTP {st}). Make sure it is shared 'Anyone with the link can view'.")
+        raise SheetError(f"could not read the sheet (HTTP {st}). Share it as 'Anyone with the link can view'.")
     text = body.decode("utf-8-sig")
     if text.lstrip().lower().startswith("<!doctype html") or "<html" in text[:200].lower():
-        raise SystemExit("The sheet link returned a web page, not CSV. Share the sheet as 'Anyone with the link can view'.")
+        raise SheetError("the link returned a web page, not data. Share the sheet as 'Anyone with the link can view'.")
     reader = csv.reader(io.StringIO(text))
     header = [h.strip().lower() for h in next(reader, [])]
     idx = {}
@@ -138,22 +146,24 @@ def load_rows(url):
             if n in header:
                 idx[field] = header.index(n)
                 break
-    missing = [f for f in ALIASES if f not in idx]
+    need = [f for f in ALIASES if f != "account"] if account else list(ALIASES)
+    missing = [f for f in need if f not in idx]
     if missing:
-        raise SystemExit(f"Sheet is missing columns: {missing}. Needed: account, time, video, description")
+        raise SheetError(f"sheet is missing columns: {missing}. Needed: {', '.join(need)}")
+    idx.setdefault("account", 10**6)
     rows = []
     for n, r in enumerate(reader, start=2):
         if not any(c.strip() for c in r):
             continue
         get = lambda f: r[idx[f]].strip() if idx[f] < len(r) else ""
         due = parse_time(get("time"))
-        if not get("account") or not get("video"):
+        if not (account or get("account")) or not get("video"):
             log(f"row {n}: skipped (account or video empty)")
             continue
         if due is None:
             log(f"row {n}: skipped, cannot read time '{get('time')}' (use 2026-12-15 18:30)")
             continue
-        acc = get("account")
+        acc = account or get("account")
         media = [direct_video_url(x) for x in re.split(r"[\s|]+", get("video")) if x]
         vid = " ".join(media)
         key = hashlib.sha1(f"{acc.lower()}|{due.isoformat()}|{vid}".encode()).hexdigest()[:16]
@@ -485,16 +495,38 @@ def migrate_from_buffer(state, accounts, now):
     return changed
 
 
+def gather_rows(accts):
+    """Rows from each account's own sheet (sheet_env) plus the shared SHEET_URL for the other accounts."""
+    rows, errors, own = [], [], set()
+    for a in accts:
+        url = secret(a["sheet_env"]) if a.get("sheet_env") else ""
+        if url:
+            own.add(a["label"].lower())
+            try:
+                rows += load_rows(url, a["label"])
+            except SheetError as e:
+                errors.append(f"[{a['label']}] {e}")
+    shared = secret("SHEET_URL")
+    if shared:
+        try:
+            rows += [r for r in load_rows(shared) if r["account"].lower() not in own]
+        except SheetError as e:
+            errors.append(f"[shared sheet] {e}")
+    elif not own:
+        errors.append("no sheet found: add the SHEET_URL secret or one sheet secret per account")
+    return rows, errors
+
+
 def check():
-    """Validate the sheet without scheduling anything."""
-    sheet_url = secret("SHEET_URL")
-    if not sheet_url:
-        raise SystemExit("SHEET_URL secret is empty")
+    """Validate the sheets without scheduling anything."""
     with open(CONFIG_FILE, encoding="utf-8") as f:
-        labels = {a["label"].lower(): a["label"] for a in json.load(f)["accounts"]}
-    rows = load_rows(sheet_url)
+        cfg = json.load(f)["accounts"]
+    labels = {a["label"].lower(): a["label"] for a in cfg}
+    rows, errors = gather_rows(cfg)
     now = datetime.now(timezone.utc)
-    problems = 0
+    problems = len(errors)
+    for e in errors:
+        log("PROBLEM " + e)
     seen = set()
     per = {}
     for r in rows:
@@ -528,11 +560,10 @@ def main():
         return setup()
     if len(sys.argv) > 1 and sys.argv[1] == "check":
         return check()
-    sheet_url = secret("SHEET_URL")
-    if not sheet_url:
-        raise SystemExit("SHEET_URL secret is empty")
     accounts = load_config()
-    rows = load_rows(sheet_url)
+    rows, errors = gather_rows(accounts)
+    for e in errors:
+        log("SHEET PROBLEM " + e)
     state, wiped = {}, False
     if os.path.exists(STATE_FILE):
         with open(STATE_FILE, encoding="utf-8") as f:
