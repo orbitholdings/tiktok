@@ -537,8 +537,6 @@ def check():
             bad.append("time is in the past")
         if not r["media"] or not all(m.startswith("http") for m in r["media"]):
             bad.append("video/image is not a link")
-        if not r["text"]:
-            bad.append("description is empty")
         if len(r["text"]) > 2200:
             bad.append("description is longer than 2200 characters")
         dup = (r["account"].lower(), r["due"])
