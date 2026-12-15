@@ -1,9 +1,9 @@
 {
   "accounts": [
-    { "label": "n_cnii", "key_env": "BUFFER_KEY_1", "channel_id": "6b1fb275ce80d47a49ace3f4" },
-    { "label": "1kyrz", "key_env": "BUFFER_KEY_1", "channel_id": "6b1fb1f3ce80d47a49acdcf4" },
-    { "label": "aqua.para", "key_env": "BUFFER_KEY_1", "channel_id": "6b1fb078ce80d47a49acc1d1" },
-    { "label": "pinkyfanzy", "key_env": "BUFFER_KEY_2", "channel_id": "6b1fb751ce80d47a49ad171a" },
-    { "label": "user554113481", "key_env": "BUFFER_KEY_2", "channel_id": "6b1fb6a9ce80d47a49ad1145" }
+    { "label": "n_cnii", "provider": "zernio", "key_env": "ZERNIO_KEY_2", "channel_id": "6b20b4e378b4f883804c2599", "max_queue": 2 },
+    { "label": "1kyrz", "provider": "zernio", "key_env": "ZERNIO_KEY_2", "channel_id": "6b20b48a227159db71b3d861", "max_queue": 2 },
+    { "label": "aqua.para", "provider": "zernio", "key_env": "ZERNIO_KEY_1", "channel_id": "6b20b2921f586e6113666c3e", "max_queue": 12 },
+    { "label": "pinkyfanzy", "provider": "zernio", "key_env": "ZERNIO_KEY_1", "channel_id": "6b20b1480b147abb0655df77", "max_queue": 2 },
+    { "label": "user554113481", "provider": "zernio", "key_env": "ZERNIO_KEY_3", "channel_id": "6b20b5eee660cafdbd550cbd", "max_queue": 12 }
   ]
 }
