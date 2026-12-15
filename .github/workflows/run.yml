@@ -25,11 +25,7 @@ jobs:
           python-version: "3.12"
       - name: Run
         env:
-          SHEET_URL: ${{ secrets.SHEET_URL }}
-          BUFFER_KEY_1: ${{ secrets.BUFFER_KEY_1 }}
-          BUFFER_KEY_2: ${{ secrets.BUFFER_KEY_2 }}
-          BUFFER_KEY_3: ${{ secrets.BUFFER_KEY_3 }}
-          BUFFER_KEY_4: ${{ secrets.BUFFER_KEY_4 }}
+          ALL_SECRETS: ${{ toJSON(secrets) }}
         run: |
           CMD="${{ github.event.inputs.command }}"
           if [ "$CMD" = "setup" ] || [ "$CMD" = "check" ]; then python scheduler.py "$CMD"; else python scheduler.py; fi
