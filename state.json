@@ -43,13 +43,6 @@
    "provider": "zernio",
    "status": "scheduled"
   },
-  "14519173abd1d877": {
-   "account": "aqua.para",
-   "due": "2026-12-15T16:30:00+00:00",
-   "post": "6b20bbaa63bf89fed8e0162f",
-   "provider": "zernio",
-   "status": "scheduled"
-  },
   "14ed36ed2df7b4c7": {
    "account": "user554113481",
    "due": "2026-12-15T19:00:00+00:00",
@@ -218,6 +211,13 @@
    "provider": "zernio",
    "status": "scheduled"
   },
+  "6f784f753b20e5e0": {
+   "account": "1kyrz",
+   "due": "2026-12-19T08:56:00+00:00",
+   "post": "6b2562a783cfd67cc4a2d0dc",
+   "provider": "zernio",
+   "status": "scheduled"
+  },
   "70b85af475f14129": {
    "account": "1kyrz",
    "due": "2026-12-17T21:08:00+00:00",
@@ -285,13 +285,6 @@
    "account": "1kyrz",
    "due": "2026-12-18T09:18:00+00:00",
    "post": "6b23b5c277ecc1fcc7d09d92",
-   "provider": "zernio",
-   "status": "scheduled"
-  },
-  "a54190cff78f5f11": {
-   "account": "user554113481",
-   "due": "2026-12-15T16:30:00+00:00",
-   "post": "6b20bbe8531772cbcbba7087",
    "provider": "zernio",
    "status": "scheduled"
   },
