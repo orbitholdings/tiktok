@@ -141,6 +141,13 @@
    "provider": "zernio",
    "status": "scheduled"
   },
+  "4ef03cf03447aeef": {
+   "account": "n_cnii",
+   "due": "2026-12-19T14:58:00+00:00",
+   "post": "6b25a466a7e34248a57f0311",
+   "provider": "zernio",
+   "status": "scheduled"
+  },
   "4f4a544bb98e7459": {
    "account": "user554113481",
    "due": "2026-12-17T16:11:00+00:00",
@@ -390,13 +397,6 @@
    "account": "or4ngejuicio",
    "due": "2026-12-19T13:47:00+00:00",
    "post": "6b259cc23c3e971ab49d84bb",
-   "provider": "zernio",
-   "status": "scheduled"
-  },
-  "fefb2bcb10c543ae": {
-   "account": "1kyrz",
-   "due": "2026-12-15T21:05:00+00:00",
-   "post": "6b21536f61117635525883ac",
    "provider": "zernio",
    "status": "scheduled"
   }
