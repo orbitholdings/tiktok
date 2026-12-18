@@ -120,13 +120,6 @@
    "provider": "zernio",
    "status": "scheduled"
   },
-  "425019df6d163fb1": {
-   "account": "user554113481",
-   "due": "2026-12-15T23:00:00+00:00",
-   "post": "6b20bbf796adb03da49a3cff",
-   "provider": "zernio",
-   "status": "scheduled"
-  },
   "42bbe8b48f2d93a9": {
    "account": "pinkyfanzy",
    "due": "2026-12-18T14:47:00+00:00",
@@ -271,13 +264,6 @@
    "account": "1kyrz",
    "due": "2026-12-18T09:18:00+00:00",
    "post": "6b23b5c277ecc1fcc7d09d92",
-   "provider": "zernio",
-   "status": "scheduled"
-  },
-  "a8d00bd4d1df5384": {
-   "account": "aqua.para",
-   "due": "2026-12-15T23:00:00+00:00",
-   "post": "6b20bbbc5667ace0f56f0a1b",
    "provider": "zernio",
    "status": "scheduled"
   },
