@@ -36,13 +36,6 @@
    "provider": "zernio",
    "status": "scheduled"
   },
-  "1d3a562aef9eb988": {
-   "account": "n_cnii",
-   "due": "2026-12-16T05:15:00+00:00",
-   "post": "6b21a58e21a831247ddf3334",
-   "provider": "zernio",
-   "status": "scheduled"
-  },
   "1dcf23d5ece6b87c": {
    "account": "user554113481",
    "due": "2026-12-16T06:30:00+00:00",
