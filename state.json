@@ -8,24 +8,10 @@
    "provider": "zernio",
    "status": "scheduled"
   },
-  "017f50ff364488f8": {
-   "account": "pinkyfanzy",
-   "due": "2026-12-18T04:03:00+00:00",
-   "post": "6b24ae28de832a364ee6e076",
-   "provider": "zernio",
-   "status": "scheduled"
-  },
   "033ae0e37d3df030": {
    "account": "user554113481",
    "due": "2026-12-22T16:37:00+00:00",
    "post": "6b269f52c98481f56daa5f3e",
-   "provider": "zernio",
-   "status": "scheduled"
-  },
-  "03bad190e7a09661": {
-   "account": "or4ngejuicio",
-   "due": "2026-12-18T04:07:00+00:00",
-   "post": "6b24ae2f7e1d46c9e3939509",
    "provider": "zernio",
    "status": "scheduled"
   },
