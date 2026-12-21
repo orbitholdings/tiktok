@@ -148,13 +148,6 @@
    "provider": "zernio",
    "status": "scheduled"
   },
-  "598bb49a1313f43c": {
-   "account": "user554113481",
-   "due": "2026-12-18T11:41:00+00:00",
-   "post": "6b227236567357f425960478",
-   "provider": "zernio",
-   "status": "scheduled"
-  },
   "5dbfffc96346bde1": {
    "account": "user554113481",
    "due": "2026-12-23T10:19:00+00:00",
