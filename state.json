@@ -295,13 +295,6 @@
    "provider": "zernio",
    "status": "scheduled"
   },
-  "a3b98a0ce4b255f4": {
-   "account": "1kyrz",
-   "due": "2026-12-18T09:18:00+00:00",
-   "post": "6b23b5c277ecc1fcc7d09d92",
-   "provider": "zernio",
-   "status": "scheduled"
-  },
   "a9f25615fd163ca3": {
    "account": "pinkyfanzy",
    "due": "2026-12-21T15:22:00+00:00",
