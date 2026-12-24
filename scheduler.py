@@ -168,7 +168,8 @@ def load_rows(url, account=None):
         vid = " ".join(media)
         key = hashlib.sha1(f"{acc.lower()}|{due.isoformat()}|{vid}".encode()).hexdigest()[:16]
         rows.append({"key": key, "account": acc, "due": due, "media": media, "video": vid,
-                     "text": get("description"), "row": n})
+                     "text": get("description"), "row": n, "raw_time": get("time"), "raw_video": get("video"),
+                     "sheet": url})
     return rows
 
 
@@ -553,6 +554,32 @@ def check():
     log("RESULT: " + ("everything looks fine" if not problems else f"{problems} rows need fixing before running"))
 
 
+def clean_sheets(rows, state):
+    """Delete from each Google Sheet the rows that are already scheduled (needs the Apps Script helper)."""
+    hook, token = secret("SHEET_CLEANER_URL"), secret("SHEET_CLEANER_TOKEN")
+    if not hook or not token or DRY:
+        return
+    groups = {}
+    for r in rows:
+        if state.get(r["key"], {}).get("status") == "scheduled":
+            groups.setdefault(r["sheet"], []).append({"time": r["raw_time"], "video": r["raw_video"]})
+    for url, items in groups.items():
+        m = re.search(r"/d/([\w-]+)", url)
+        if not m:
+            continue
+        g = re.search(r"gid=(\d+)", url)
+        body = {"token": token, "sheet_id": m.group(1), "gid": g.group(1) if g else None, "rows": items}
+        try:
+            st, _, b = http("POST", hook, {"Content-Type": "text/plain"}, json.dumps(body).encode(), timeout=120)
+            res = json.loads(b) if st == 200 else {"error": f"HTTP {st}"}
+        except (ValueError, urllib.error.URLError, OSError) as e:
+            res = {"error": str(e)[:100]}
+        if "deleted" in res:
+            log(f"   sheet cleanup: removed {res['deleted']} posted rows from sheet ...{m.group(1)[-6:]}")
+        else:
+            log(f"   sheet cleanup failed (posts are fine): {res.get('error', res)}")
+
+
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "setup":
         return setup()
@@ -637,6 +664,7 @@ def main():
                 break
             changed = True
 
+    clean_sheets(rows, state)
     changed = changed or made > 0
     cutoff = now - timedelta(days=3)
     for k in [k for k, s in state.items() if datetime.fromisoformat(s["due"]) < cutoff]:

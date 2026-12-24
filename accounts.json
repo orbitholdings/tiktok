@@ -1,10 +1,10 @@
 {
   "accounts": [
-    {"label": "n_cnii", "provider": "zernio", "key_env": "ZERNIO_KEY_2", "channel_id": "6b20b4e378b4f883804c2599", "max_queue": 2, "sheet_env": "SHEET_N_CNII"},
-    {"label": "1kyrz", "provider": "zernio", "key_env": "ZERNIO_KEY_2", "channel_id": "6b20b48a227159db71b3d861", "max_queue": 2, "sheet_env": "SHEET_1KYRZ"},
-    {"label": "aqua.para", "provider": "zernio", "key_env": "ZERNIO_KEY_1", "channel_id": "6b20b2921f586e6113666c3e", "max_queue": 12, "sheet_env": "SHEET_AQUA_PARA"},
-    {"label": "pinkyfanzy", "provider": "zernio", "key_env": "ZERNIO_KEY_1", "channel_id": "6b20b1480b147abb0655df77", "max_queue": 2, "sheet_env": "SHEET_PINKYFANZY"},
-    {"label": "user554113481", "provider": "zernio", "key_env": "ZERNIO_KEY_3", "channel_id": "6b20b5eee660cafdbd550cbd", "max_queue": 12, "sheet_env": "SHEET_USER554113481"},
-    {"label": "or4ngejuicio", "provider": "zernio", "key_env": "ZERNIO_KEY_3", "channel_id": "6b211911cce7bf4f76af70f2", "max_queue": 2, "sheet_env": "SHEET_OR4NGEJUICIO"}
+    {"label": "n_cnii", "provider": "zernio", "key_env": "ZERNIO_KEY_2", "channel_id": "6b20b4e378b4f883804c2599", "max_queue": 6, "sheet_env": "SHEET_N_CNII"},
+    {"label": "1kyrz", "provider": "zernio", "key_env": "ZERNIO_KEY_2", "channel_id": "6b20b48a227159db71b3d861", "max_queue": 6, "sheet_env": "SHEET_1KYRZ"},
+    {"label": "aqua.para", "provider": "zernio", "key_env": "ZERNIO_KEY_1", "channel_id": "6b20b2921f586e6113666c3e", "max_queue": 6, "sheet_env": "SHEET_AQUA_PARA"},
+    {"label": "pinkyfanzy", "provider": "zernio", "key_env": "ZERNIO_KEY_1", "channel_id": "6b20b1480b147abb0655df77", "max_queue": 6, "sheet_env": "SHEET_PINKYFANZY"},
+    {"label": "user554113481", "provider": "zernio", "key_env": "ZERNIO_KEY_3", "channel_id": "6b20b5eee660cafdbd550cbd", "max_queue": 6, "sheet_env": "SHEET_USER554113481"},
+    {"label": "or4ngejuicio", "provider": "zernio", "key_env": "ZERNIO_KEY_3", "channel_id": "6b211911cce7bf4f76af70f2", "max_queue": 6, "sheet_env": "SHEET_OR4NGEJUICIO"}
   ]
 }
