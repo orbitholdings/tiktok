@@ -253,13 +253,6 @@
    "provider": "zernio",
    "status": "scheduled"
   },
-  "97eaf6309f696590": {
-   "account": "or4ngejuicio",
-   "due": "2026-12-21T18:26:00+00:00",
-   "post": "6b290a0b5dda4637e431b0ec",
-   "provider": "zernio",
-   "status": "scheduled"
-  },
   "a0e5e54e4e90fad4": {
    "account": "or4ngejuicio",
    "due": "2026-12-21T21:21:00+00:00",
