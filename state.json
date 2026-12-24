@@ -225,20 +225,6 @@
    "provider": "zernio",
    "status": "scheduled"
   },
-  "82f94d938159e7ae": {
-   "account": "n_cnii",
-   "due": "2026-12-21T21:27:00+00:00",
-   "post": "6b292298d113c5287149426c",
-   "provider": "zernio",
-   "status": "scheduled"
-  },
-  "852c0f422dd13678": {
-   "account": "user554113481",
-   "due": "2026-12-21T21:12:00+00:00",
-   "post": "6b269f43c98481f56daa5f14",
-   "provider": "zernio",
-   "status": "scheduled"
-  },
   "8c367d99256663b9": {
    "account": "1kyrz",
    "due": "2026-12-24T20:34:00+00:00",
@@ -257,13 +243,6 @@
    "account": "n_cnii",
    "due": "2026-12-26T20:46:00+00:00",
    "post": "6b2d86cabfc4f2272017eeae",
-   "provider": "zernio",
-   "status": "scheduled"
-  },
-  "a0e5e54e4e90fad4": {
-   "account": "or4ngejuicio",
-   "due": "2026-12-21T21:21:00+00:00",
-   "post": "6b2930ec6412e58b0c7b1bd4",
    "provider": "zernio",
    "status": "scheduled"
   },
