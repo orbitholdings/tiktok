@@ -218,13 +218,6 @@
    "provider": "zernio",
    "status": "scheduled"
   },
-  "7fa880acd7e891dc": {
-   "account": "or4ngejuicio",
-   "due": "2026-12-22T09:48:00+00:00",
-   "post": "6b2974e79c3a608c1bd6a36d",
-   "provider": "zernio",
-   "status": "scheduled"
-  },
   "8c367d99256663b9": {
    "account": "1kyrz",
    "due": "2026-12-24T20:34:00+00:00",
@@ -337,10 +330,10 @@
    "provider": "zernio",
    "status": "scheduled"
   },
-  "ecc101808e45d137": {
+  "edbaf3603599020d": {
    "account": "1kyrz",
-   "due": "2026-12-22T09:44:00+00:00",
-   "post": "6b2953e71399f7d584be9cc1",
+   "due": "2026-12-27T09:33:00+00:00",
+   "post": "6b2e411959a2c4d5a0f77c2b",
    "provider": "zernio",
    "status": "scheduled"
   },
