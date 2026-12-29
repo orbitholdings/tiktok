@@ -204,13 +204,6 @@
    "provider": "zernio",
    "status": "scheduled"
   },
-  "916dd483440f6f61": {
-   "account": "aqua.para",
-   "due": "2026-12-26T11:58:00+00:00",
-   "post": "6b2d3a47c774e1fe2a07c712",
-   "provider": "zernio",
-   "status": "scheduled"
-  },
   "93ba378e3124f392": {
    "account": "1kyrz",
    "due": "2026-12-30T20:57:00+00:00",
