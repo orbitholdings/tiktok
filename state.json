@@ -50,13 +50,6 @@
    "provider": "zernio",
    "status": "scheduled"
   },
-  "3e9316b944a23d81": {
-   "account": "n_cnii",
-   "due": "2026-12-27T21:31:00+00:00",
-   "post": "6b2f9c6b52799c56233eb0b1",
-   "provider": "zernio",
-   "status": "scheduled"
-  },
   "4123698ac4014e60": {
    "account": "aqua.para",
    "due": "2026-12-30T15:17:00+00:00",
