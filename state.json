@@ -71,13 +71,6 @@
    "provider": "zernio",
    "status": "scheduled"
   },
-  "6f32b0b421fccb4a": {
-   "account": "1kyrz",
-   "due": "2026-12-28T21:54:00+00:00",
-   "post": "6b314325dbd5235ea409f27b",
-   "provider": "zernio",
-   "status": "scheduled"
-  },
   "7023040940471e33": {
    "account": "aqua.para",
    "due": "2027-01-01T00:17:00+00:00",
@@ -166,13 +159,6 @@
    "account": "n_cnii",
    "due": "2026-12-30T10:51:00+00:00",
    "post": "6b32e79c3badd52d26c4ab65",
-   "provider": "zernio",
-   "status": "scheduled"
-  },
-  "ea461d389908868f": {
-   "account": "n_cnii",
-   "due": "2026-12-28T22:12:00+00:00",
-   "post": "6b3028970fb4ac0147ee2545",
    "provider": "zernio",
    "status": "scheduled"
   },
