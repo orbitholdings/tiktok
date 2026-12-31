@@ -238,13 +238,6 @@
    "post": "6b32380908cc4b3317f373c1",
    "provider": "zernio",
    "status": "scheduled"
-  },
-  "fec32e41f6763948": {
-   "account": "1kyrz",
-   "due": "2026-12-28T10:21:00+00:00",
-   "post": "6b2ede3e5a74a803d76de200",
-   "provider": "zernio",
-   "status": "scheduled"
   }
  }
 }
