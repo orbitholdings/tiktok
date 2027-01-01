@@ -1,13 +1,6 @@
 {
  "_version": 2,
  "posts": {
-  "295604ce110054db": {
-   "account": "n_cnii",
-   "due": "2026-12-29T21:41:00+00:00",
-   "post": "6b326db8133e52b2c6106e78",
-   "provider": "zernio",
-   "status": "scheduled"
-  },
   "2a57bb87c59fee9d": {
    "account": "1kyrz",
    "due": "2026-12-31T21:31:00+00:00",
